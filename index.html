@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>極端控制：離散與連續反轉播放器</title>
+    <style>
+        :root {
+            --bg-color: #1a1a1a;
+            --accent-color: #00ffcc;
+            --record-size: 300px;
+            --btn-size: 20px;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: white;
+            font-family: 'Segoe UI', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #player-container {
+            position: relative;
+            width: 600px;
+            height: 600px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* 100 個音量按鈕的容器 */
+        #volume-ring {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+        }
+
+        .vol-btn {
+            position: absolute;
+            width: var(--btn-size);
+            height: var(--btn-size);
+            background: #333;
+            border: 1px solid #444;
+            border-radius: 50%;
+            cursor: pointer;
+            font-size: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+            color: #888;
+        }
+
+        .vol-btn.active {
+            background: var(--accent-color);
+            box-shadow: 0 0 15px var(--accent-color);
+            color: black;
+            border-color: white;
+        }
+
+        /* 黑膠唱片 */
+        #record {
+            width: var(--record-size);
+            height: var(--record-size);
+            background: radial-gradient(circle, #333 0%, #111 30%, #000 100%);
+            border-radius: 50%;
+            border: 10px solid #222;
+            position: relative;
+            cursor: grab;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
+            z-index: 10;
+        }
+
+        #record:active { cursor: grabbing; }
+
+        /* 唱片紋路 */
+        #record::after {
+            content: "";
+            position: absolute;
+            width: 100%; height: 100%;
+            border-radius: 50%;
+            background: repeating-radial-gradient(circle, transparent 0, transparent 2px, rgba(255,255,255,0.05) 3px);
+        }
+
+        /* 中心進度條區域 */
+        #center-hub {
+            width: 80px;
+            height: 80px;
+            background: #222;
+            border-radius: 50%;
+            z-index: 11;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            border: 4px solid #444;
+        }
+
+        #progress-fill {
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            background: var(--accent-color);
+            opacity: 0.3;
+            transition: height 0.3s;
+        }
+
+        .status-text {
+            position: absolute;
+            top: 20px;
+            font-family: monospace;
+            color: var(--accent-color);
+            text-align: center;
+        }
+
+        input[type="file"] { margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+
+    <div class="status-text">
+        <h2>KINETIC PLAYER</h2>
+        <p>上傳 MP3 -> 點擊音量數字 -> <b>按住唱片繞圈旋轉</b></p>
+        <div id="info">音量: 50 | 進度: 0%</div>
+    </div>
+
+    <input type="file" id="audio-upload" accept="audio/mp3">
+
+    <div id="player-container">
+        <div id="volume-ring"></div>
+        <div id="record">
+            <div id="center-hub">
+                <div id="progress-fill" style="height: 0%;"></div>
+                <span id="play-state" style="font-size: 12px; z-index:12">IDLE</span>
+            </div>
+        </div>
+    </div>
+
+    <audio id="audio-element"></audio>
+
+    <script>
+        const record = document.getElementById('record');
+        const audio = document.getElementById('audio-element');
+        const volumeRing = document.getElementById('volume-ring');
+        const info = document.getElementById('info');
+        const progressFill = document.getElementById('progress-fill');
+        const playState = document.getElementById('play-state');
+        const upload = document.getElementById('audio-upload');
+
+        let isDragging = false;
+        let lastAngle = 0;
+        let currentRotation = 0;
+        let volume = 50;
+        let lastMoveTime = Date.now();
+
+        // 1. 生成 100 個圓環音量按鈕
+        const radius = 260; // 按鈕圓環半徑
+        for (let i = 1; i <= 100; i++) {
+            const btn = document.createElement('div');
+            btn.className = 'vol-btn';
+            if (i === 50) btn.classList.add('active');
+            btn.innerText = i;
+            
+            // 計算角度 (從上方開始 -90度)
+            const angle = (i * 3.6 - 90) * (Math.PI / 180);
+            const x = 300 + radius * Math.cos(angle) - 10;
+            const y = 300 + radius * Math.sin(angle) - 10;
+            
+            btn.style.left = `${x}px`;
+            btn.style.top = `${y}px`;
+            
+            btn.onclick = () => {
+                document.querySelectorAll('.vol-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                volume = i;
+                audio.volume = i / 100;
+                updateInfo();
+            };
+            volumeRing.appendChild(btn);
+        }
+
+        // 2. 處理音訊上傳
+        upload.onchange = (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                audio.src = URL.createObjectURL(file);
+                playState.innerText = "READY";
+            }
+        };
+
+        // 3. 旋轉邏輯 (核心反轉控制)
+        function getAngle(x, y) {
+            const rect = record.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+            return Math.atan2(y - centerY, x - centerX);
+        }
+
+        record.onmousedown = (e) => {
+            if (!audio.src) return;
+            isDragging = true;
+            lastAngle = getAngle(e.clientX, e.clientY);
+        };
+
+        window.onmousemove = (e) => {
+            if (!isDragging) return;
+
+            const currentAngle = getAngle(e.clientX, e.clientY);
+            let angleDiff = currentAngle - lastAngle;
+
+            // 處理跨越 -PI 到 PI 的突變
+            if (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+            if (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+
+            if (Math.abs(angleDiff) > 0.01) {
+                // 只要有在動，就播放
+                if (audio.paused) audio.play();
+                
+                currentRotation += angleDiff * (180 / Math.PI);
+                record.style.transform = `rotate(${currentRotation}deg)`;
+                
+                playState.innerText = "PLAYING";
+                lastMoveTime = Date.now();
+            }
+
+            lastAngle = currentAngle;
+        };
+
+        window.onmouseup = () => {
+            isDragging = false;
+            stopAudio();
+        };
+
+        // 檢測是否停止旋轉
+        setInterval(() => {
+            if (Date.now() - lastMoveTime > 150 && !audio.paused) {
+                stopAudio();
+            }
+            updateInfo();
+        }, 100);
+
+        function stopAudio() {
+            audio.pause();
+            playState.innerText = "STOPPED";
+        }
+
+        function updateInfo() {
+            const prog = (audio.currentTime / audio.duration * 100) || 0;
+            info.innerText = `音量: ${volume} | 進度: ${prog.toFixed(1)}%`;
+            progressFill.style.height = `${prog}%`;
+        }
+
+    </script>
+</body>
+</html>
